@@ -37,4 +37,4 @@ jobs:
           if (-not (Test-Path -LiteralPath $archive)) {
             throw "Source archive not found: $archive"
           }
-          Expand-Archive -LiteralPath $archive -DestinationPath source -Force
+
