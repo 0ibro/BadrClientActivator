@@ -15,33 +15,26 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
       - name: Set up Gradle 9.2.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.2.1'
-      - name: Unpack source archive
-        shell: pwsh
-        run: Expand-Archive -Path BadrClientActivator-1.0.0-source.zip -DestinationPath source
-      - name: Build application JAR
-        working-directory: source
-        run: gradle clean jar --no-daemon --stacktrace
-      - name: Package Windows EXE
-        working-directory: source
-        run: |
-          New-Item -ItemType Directory -Force release | Out-Null
-          jpackage --type app-image --name BadrClientActivator --input build/libs --main-jar BadrClientActivator.jar --main-class com.badrclient.desktop.BadrControl --dest release --java-options "--add-modules=java.net.http,java.desktop"
-      - name: Zip Windows application
-        shell: pwsh
-        run: Compress-Archive -Path source/release/BadrClientActivator -DestinationPath BadrClientActivator-Windows.zip
-      - name: Upload Windows EXE bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: BadrClientActivator-Windows
-          path: BadrClientActivator-Windows.zip
-          if-no-files-found: error
 
+      - name: Check and unpack source archive
+        shell: pwsh
+        run: |
+          $archive = 'BadrClientActivator-1.0.1-source.zip'
+          if (-not (Test-Path -LiteralPath $archive)) {
+            throw "Source archive not found: $archive"
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath source -Force
+          if (-not (Test-Path 'source/build.gradle')) {
+            throw 'build.gradle was not found at the root of the extracted source.'
+          }
