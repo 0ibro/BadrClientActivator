@@ -1,49 +1,124 @@
-name: Build Badr Client 1.8.31 (Minecraft 1.21.11)
+name: Build Badr Client Activator 1.0.2 (Windows)
 
-on:
+"on":
   workflow_dispatch:
+  push:
+    branches: [main, master]
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
+  build-windows:
+    runs-on: windows-latest
 
-      - uses: actions/setup-java@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle 9.2.1
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.2.1'
 
-      - name: Extract and verify source
+      - name: Locate or extract Activator project
+        shell: pwsh
         run: |
-          set -euo pipefail
-          archive="BadrClient-1.8.31-Minecraft-1.21.11-source.zip"
-          test -f "$archive"
-          unzip -t "$archive"
-          mkdir -p badrclient
-          unzip -q "$archive" -d badrclient
-          test -f badrclient/build.gradle
-          test -f badrclient/src/main/resources/fabric.mod.json
-          grep -q '"name": "Badr Client"' badrclient/src/main/resources/fabric.mod.json
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path -LiteralPath 'build.gradle') {
+            New-Item -ItemType Directory -Force source | Out-Null
+            Get-ChildItem -Force | Where-Object { $_.Name -notin @('source', '.git', '.github') } |
+              Copy-Item -Destination source -Recurse -Force
+          }
+          else {
+            $archive = 'BadrClientActivator-1.0.2-source.zip'
+            if (-not (Test-Path -LiteralPath $archive)) {
+              throw "Neither build.gradle nor $archive was found in the repository root."
+            }
+            Expand-Archive -LiteralPath $archive -DestinationPath source -Force
+          }
 
-      - name: Build mod
-        working-directory: badrclient
-        run: gradle clean build --no-daemon --stacktrace
+          if (-not (Test-Path -LiteralPath 'source/build.gradle')) {
+            throw 'build.gradle was not found in the Activator project.'
+          }
+          if (-not (Test-Path -LiteralPath 'source/src/main/java/com/badrclient/desktop/BadrControl.java')) {
+            throw 'BadrControl.java was not found in the Activator project.'
+          }
 
-      - name: Upload installable JAR
+      - name: Build Activator JAR
+        shell: pwsh
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gradle clean build --no-daemon --stacktrace
+          if ($LASTEXITCODE -ne 0) { throw "Gradle build failed with exit code $LASTEXITCODE" }
+
+          $jar = 'build/libs/BadrClientActivator.jar'
+          if (-not (Test-Path -LiteralPath $jar)) {
+            Get-ChildItem -Recurse build -ErrorAction SilentlyContinue | Select-Object FullName
+            throw "Expected JAR was not produced: $jar"
+          }
+          Write-Host "Built: $jar"
+
+      - name: Package Windows app with bundled Java runtime
+        shell: pwsh
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force release | Out-Null
+
+          jpackage --type app-image `
+            --name BadrClientActivator `
+            --input build/libs `
+            --main-jar BadrClientActivator.jar `
+            --main-class com.badrclient.desktop.BadrControl `
+            --dest release `
+            --add-modules java.net.http,java.desktop
+          if ($LASTEXITCODE -ne 0) { throw "jpackage failed with exit code $LASTEXITCODE" }
+
+          $app = 'release/BadrClientActivator'
+          if (-not (Test-Path -LiteralPath "$app/BadrClientActivator.exe")) {
+            Get-ChildItem -Recurse release | Select-Object FullName
+            throw 'BadrClientActivator.exe was not created.'
+          }
+          if (-not (Test-Path -LiteralPath "$app/runtime")) {
+            throw 'The bundled Java runtime folder is missing.'
+          }
+
+      - name: Create and verify Windows app ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = 'BadrClientActivator-Windows-1.0.2.zip'
+          if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $appImage = (Resolve-Path -LiteralPath 'source/release/BadrClientActivator').Path
+          [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $appImage,
+            (Join-Path (Get-Location).Path $zip),
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $true
+          )
+
+          Expand-Archive -LiteralPath $zip -DestinationPath verify -Force
+          if (-not (Test-Path -LiteralPath 'verify/BadrClientActivator/BadrClientActivator.exe')) {
+            throw 'The Activator EXE is missing from the final ZIP.'
+          }
+          if (-not (Test-Path -LiteralPath 'verify/BadrClientActivator/runtime')) {
+            throw 'The bundled runtime is missing from the final ZIP.'
+          }
+          Get-Item -LiteralPath $zip | Format-List Name, Length
+
+      - name: Upload Windows Activator
         uses: actions/upload-artifact@v4
         with:
-          name: BadrClient-1.8.31-Minecraft-1.21.11
-          path: |
-            badrclient/build/libs/*.jar
-            !badrclient/build/libs/*-sources.jar
+          name: BadrClientActivator-Windows-1.0.2
+          path: BadrClientActivator-Windows-1.0.2.zip
           if-no-files-found: error
-          retention-days: 7
+          compression-level: 6
